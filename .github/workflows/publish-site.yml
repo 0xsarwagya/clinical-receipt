@@ -50,7 +50,8 @@ jobs:
 
       - name: Build snapshot
         run: |
-          node internet/scripts/oss-sync.mjs . --repo 0xsarwagya/clinical-receipt --commit ${{ github.sha }} --out internet/apps/oss/content/projects
+          pnpm --dir internet install --prod --frozen-lockfile --ignore-scripts
+          node internet/scripts/oss-sync.mjs . --repo 0xsarwagya/clinical-receipt --commit ${{ github.sha }} --out internet/content/workshop
 
       - name: Open publication PR
         working-directory: internet
@@ -62,7 +63,7 @@ jobs:
           git config user.name "oss-publisher"
           git config user.email "hello@sarwagya.wtf"
           git checkout -B "$BRANCH"
-          git add apps/oss/content/projects/clinical-receipt
+          git add content/workshop/clinical-receipt
           if git diff --cached --quiet; then
             echo "No content changes to publish."
             exit 0
