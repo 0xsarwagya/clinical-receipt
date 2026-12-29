@@ -39,6 +39,7 @@ caller-supplied keys.
 ```json
 {
   "ok": false,
+  "trusted": false,
   "specification": { "name": "clinical-receipt", "version": "1.0" },
   "integrity": {
     "root": "verified",
@@ -67,7 +68,16 @@ caller-supplied keys.
 
 - `ok` is true iff the root verified, zero events failed, the graph was
   well-formed, and no signature that was checkable failed. Missing keys
-  and warnings do not flip `ok`; forged bytes do.
+  and warnings do not flip `ok`; forged bytes do. `ok` therefore says
+  nothing about who signed: an unsigned receipt can be `ok`.
+- `trusted` is true iff `ok` is true and at least one signature is
+  `verified`, that is, made by a caller-supplied key. One is enough:
+  `no-key-provided` and `self-attested` signatures beside it neither add
+  nor remove trust, because anyone can append one. A `failed` signature
+  clears `ok` and so `trusted`. It means a supplied key endorsed this
+  root and nothing more, never that the record is true.
+- When no key is supplied, `trusted` is false and the report carries a
+  `SIGNER_NOT_CHECKED` warning.
 - Signature statuses: `verified`, `failed`, `no-key-provided`,
   `self-attested` (verified against an embedded key).
 - `reproducibility.nondeterministic` is the honesty field: model

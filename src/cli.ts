@@ -3,8 +3,8 @@
  * clinical-receipt CLI.
  *
  * Exit codes:
- *   0 — succeeded (verify: `ok: true`; other commands: normal completion)
- *   1 — verification failed (bad root, bad signature, bad proof, tamper)
+ *   0 — succeeded (verify: `ok: true`, and `trusted: true` when --key is given)
+ *   1 — verification failed (tamper, bad signature, or no supplied key signed it)
  *   2 — could not run the command (bad args, malformed input, IO error)
  *
  * Every command supports `--json` for structured output. Human-readable
@@ -29,19 +29,20 @@ import type { VerificationReport } from "./verify/report.js";
 const USAGE = `clinical-receipt ${SPEC_VERSION}
 
 usage:
-  clinical-receipt verify <receipt.json>     [--key <jwk.json>...] [--json]
-  clinical-receipt verify --disclosure <pkg> [--key <jwk.json>...] [--json]
+  clinical-receipt verify <receipt.json>     [--key <jwk|jwks.json>...] [--json]
+  clinical-receipt verify --disclosure <pkg> [--key <jwk|jwks.json>...] [--json]
   clinical-receipt inspect <receipt.json>    [--json]
   clinical-receipt diff <a.json> <b.json>    [--json]
   clinical-receipt disclose <receipt.json>   --event <pattern>... [--redact <pattern>...] [--out <path>]
 
   clinical-receipt fhir inspect <receipt.json>          [--json]
-  clinical-receipt fhir verify <receipt.json>           [--key <jwk.json>...] [--resource <ref>=<path>...] [--json]
+  clinical-receipt fhir verify <receipt.json>           [--key <jwk|jwks.json>...] [--resource <ref>=<path>...] [--json]
   clinical-receipt fhir diff <a.json> <b.json>          [--json]
 
 Exit codes:
-  0  ok
-  1  verification failed (integrity, signature, disclosure)
+  0  ok (without --key, no signer is checked)
+  1  verification failed (integrity, signature, disclosure),
+     or --key was given and no supplied key signed it
   2  bad arguments, malformed input, or IO error
 `;
 
@@ -57,6 +58,32 @@ interface ParsedArgs {
 // treating the path as the flag's value.
 const BOOLEAN_FLAGS = new Set(["disclosure", "json"]);
 
+const COMMAND_FLAGS = new Map([
+  ["verify", ["disclosure", "key", "json"]],
+  ["inspect", ["json"]],
+  ["diff", ["json"]],
+  ["disclose", ["event", "redact", "out", "json"]],
+  ["fhir inspect", ["json"]],
+  ["fhir verify", ["key", "resource", "json"]],
+  ["fhir diff", ["json"]],
+]);
+const KNOWN_FLAGS = new Set([...COMMAND_FLAGS.values()].flat());
+
+function exitWithUsageError(message: string): never {
+  process.stderr.write(`${message}\n\n${USAGE}`);
+  process.exit(2);
+}
+
+function exitOnUnsupportedFlag(command: string, flagNames: Iterable<string>): void {
+  const allowedFlags = COMMAND_FLAGS.get(command);
+  if (allowedFlags === undefined) return;
+  for (const name of flagNames) {
+    if (!allowedFlags.includes(name)) {
+      exitWithUsageError(`${command}: unknown flag --${name}`);
+    }
+  }
+}
+
 function parseArgs(argv: string[]): ParsedArgs {
   const [, , commandRaw, ...rest] = argv;
   if (commandRaw === undefined || commandRaw === "-h" || commandRaw === "--help") {
@@ -68,25 +95,31 @@ function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i]!;
-    if (!token.startsWith("--")) {
+    if (!token.startsWith("-")) {
       positional.push(token);
       continue;
     }
     const name = token.slice(2);
+    if (!token.startsWith("--") || !KNOWN_FLAGS.has(name)) {
+      const [flag, inlineValue] = token.split("=", 2);
+      const hint = inlineValue === undefined ? "" : " (write its value as a separate argument)";
+      exitWithUsageError(`${commandRaw}: unknown flag ${flag}${hint}`);
+    }
     if (BOOLEAN_FLAGS.has(name)) {
       bool.add(name);
       continue;
     }
     const next = rest[i + 1];
     if (next === undefined || next.startsWith("--")) {
-      bool.add(name);
-      continue;
+      exitWithUsageError(`${commandRaw}: --${name} needs a value`);
     }
     const list = flags.get(name) ?? [];
     list.push(next);
     flags.set(name, list);
     i += 1;
   }
+  const command = commandRaw === "fhir" ? `fhir ${positional[0]}` : commandRaw;
+  exitOnUnsupportedFlag(command, [...bool, ...flags.keys()]);
   return { command: commandRaw, positional, flags, bool };
 }
 
@@ -101,13 +134,35 @@ function readJson(pathArg: string): unknown {
   }
 }
 
+async function importKeySet(path: string, jwks: unknown): Promise<VerificationKey[]> {
+  const keys: VerificationKey[] = [];
+  for (const [index, jwk] of (Array.isArray(jwks) ? jwks : []).entries()) {
+    try {
+      keys.push(await importVerificationKey(jwk as JsonWebKey));
+    } catch {
+      process.stderr.write(
+        `skipped key ${index + 1} of ${path}: not a usable Ed25519 or P-256 public key\n`,
+      );
+    }
+  }
+  if (keys.length === 0) {
+    process.stderr.write(`no usable key in ${path}\n`);
+    process.exit(2);
+  }
+  return keys;
+}
+
 async function loadKeys(flags: Map<string, string[]>): Promise<VerificationKey[]> {
   const keyPaths = flags.get("key") ?? [];
   const keys: VerificationKey[] = [];
   for (const p of keyPaths) {
-    const jwk = readJson(p) as JsonWebKey;
+    const keyFile = readJson(p);
+    if (typeof keyFile === "object" && keyFile !== null && "keys" in keyFile) {
+      keys.push(...(await importKeySet(p, keyFile.keys)));
+      continue;
+    }
     try {
-      keys.push(await importVerificationKey(jwk));
+      keys.push(await importVerificationKey(keyFile as JsonWebKey));
     } catch (error) {
       process.stderr.write(
         `could not import key ${p}: ${(error as Error).message}\n`,
@@ -118,15 +173,24 @@ async function loadKeys(flags: Map<string, string[]>): Promise<VerificationKey[]
   return keys;
 }
 
+function verifyExitCode(report: VerificationReport, keys: VerificationKey[]): 0 | 1 {
+  const passed = keys.length > 0 ? report.trusted : report.ok;
+  return passed ? 0 : 1;
+}
+
 function reportSummary(report: VerificationReport): string {
   const lines: string[] = [];
   lines.push(`ok: ${report.ok}`);
+  lines.push(`trusted: ${report.trusted}`);
   lines.push(`spec: ${report.specification.name} ${report.specification.version}`);
   lines.push(
     `integrity.root: ${report.integrity.root} (${report.integrity.events.verified}/${report.integrity.events.total} events)`,
   );
   for (const failure of report.integrity.events.failed) {
     lines.push(`  - event ${failure.index} (${failure.eventId}): ${failure.reason}`);
+  }
+  if (report.signatures.length === 0) {
+    lines.push("signatures: none");
   }
   for (const sig of report.signatures) {
     lines.push(`signature ${sig.keyId} [${sig.algorithm}]: ${sig.status}`);
@@ -176,7 +240,7 @@ async function commandVerify(args: ParsedArgs): Promise<never> {
   } else {
     process.stdout.write(reportSummary(report));
   }
-  process.exit(report.ok ? 0 : 1);
+  process.exit(verifyExitCode(report, keys));
 }
 
 function receiptStats(receipt: ClinicalReceipt): Record<string, unknown> {
@@ -402,7 +466,7 @@ async function commandFhirVerify(args: ParsedArgs): Promise<never> {
     });
     if (args.bool.has("json")) {
       process.stdout.write(JSON.stringify(report) + "\n");
-      process.exit(report.ok ? 0 : 1);
+      process.exit(verifyExitCode(report, keys));
     }
     const lines: string[] = [];
     lines.push(reportSummary(report).trimEnd());
@@ -414,7 +478,7 @@ async function commandFhirVerify(args: ParsedArgs): Promise<never> {
       lines.push(`  ${check.reference}: ${check.commitment}`);
     }
     process.stdout.write(lines.join("\n") + "\n");
-    process.exit(report.ok ? 0 : 1);
+    process.exit(verifyExitCode(report, keys));
   } catch (error) {
     if (isReceiptError(error)) {
       process.stderr.write(

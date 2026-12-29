@@ -22,6 +22,7 @@ import {
   type VerificationKey,
 } from "../signing/webcrypto.js";
 import { parseReceipt } from "./parse.js";
+import { SIGNER_NOT_CHECKED } from "./report.js";
 import type {
   EventFailure,
   SignatureStatus,
@@ -155,6 +156,9 @@ export async function verifyReceipt(
   for (const key of options.keys ?? []) {
     keyIndex.set(key.keyId, key);
   }
+  if (keyIndex.size === 0) {
+    warnings.push(SIGNER_NOT_CHECKED);
+  }
   const signatures: Array<{
     keyId: string;
     algorithm: string;
@@ -271,9 +275,11 @@ export async function verifyReceipt(
 
   const anySignatureFailed = signatures.some((s) => s.status === "failed");
   const ok = rootVerified && failures.length === 0 && !anySignatureFailed;
+  const trusted = ok && signatures.some((s) => s.status === "verified");
 
   return {
     ok,
+    trusted,
     specification: { name: SPEC_NAME, version: SPEC_VERSION },
     integrity: {
       root: rootVerified ? "verified" : "failed",

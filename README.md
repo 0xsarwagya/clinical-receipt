@@ -25,6 +25,9 @@ npm install @0xsarwagya/clinical-receipt
 
 Node ≥ 20 (Web Crypto with Ed25519).
 
+ES modules only. `require()` works where Node can load ES modules with
+it unflagged: 20.19+, 22.12+, and 24+. Older versions need `import`.
+
 ## Usage
 
 ```ts
@@ -57,8 +60,15 @@ import { verifyReceipt, importVerificationKey } from "@0xsarwagya/clinical-recei
 
 const key = await importVerificationKey(publicJwk);
 const report = await verifyReceipt(receipt, { keys: [key] });
+if (report.trusted) {
+  // the record is intact, and a key you supplied signed it
+}
 // report.ok, report.integrity, report.signatures, report.warnings, ...
 ```
+
+`ok` means integrity only: an unsigned receipt, or one signed by a
+stranger, is still `ok`. `trusted` is `ok` plus at least one signature
+by a key you supplied. Neither says the record is true.
 
 ## FHIR
 
@@ -83,13 +93,15 @@ The wire format for the `org.hl7.fhir` extension is pinned in
 ## CLI
 
 ```
-clinical-receipt verify receipt.json
+clinical-receipt verify receipt.json --key public.jwk
 clinical-receipt verify --disclosure package.json --key public.jwk
 clinical-receipt inspect receipt.json
 clinical-receipt disclose receipt.json --event output.* --out share.json
 ```
 
-Exit codes: 0 ok, 1 verification failed, 2 usage or IO error.
+Exit codes: 0 ok, 1 verification failed, 2 usage or IO error. With
+`--key` (a JWK or a JWKS file), `verify` exits 0 only when a supplied
+key signed the receipt; without it, no signer is checked.
 
 ## Specification
 

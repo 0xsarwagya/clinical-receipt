@@ -15,8 +15,16 @@ export interface VerificationWarning {
   message: string;
 }
 
+export const SIGNER_NOT_CHECKED: VerificationWarning = {
+  code: "SIGNER_NOT_CHECKED",
+  message: "no trusted key supplied — no signer was checked",
+};
+
 export interface VerificationReport {
+  /** The record is intact and no signature failed. Says nothing about who signed. */
   ok: boolean;
+  /** `ok`, and a key the caller supplied signed it. Never that the record is true. */
+  trusted: boolean;
   specification: { name: string; version: string };
   integrity: {
     root: "verified" | "failed";
