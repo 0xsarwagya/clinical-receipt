@@ -69,7 +69,9 @@ caller-supplied keys.
 - `ok` is true iff the root verified, zero events failed, the graph was
   well-formed, and no signature that was checkable failed. Missing keys
   and warnings do not flip `ok`; forged bytes do. `ok` therefore says
-  nothing about who signed: an unsigned receipt can be `ok`.
+  nothing about who signed: an unsigned receipt can be `ok`. For a
+  disclosure, `ok` also requires that `leaves`, when present, passes
+  `disclosure.md` §3 step 6.
 - `trusted` is true iff `ok` is true and at least one signature is
   `verified`, that is, made by a caller-supplied key. One is enough:
   `no-key-provided` and `self-attested` signatures beside it neither add

@@ -58,29 +58,43 @@ interface ParsedArgs {
 // treating the path as the flag's value.
 const BOOLEAN_FLAGS = new Set(["disclosure", "json"]);
 
-const COMMAND_FLAGS = new Map([
-  ["verify", ["disclosure", "key", "json"]],
-  ["inspect", ["json"]],
-  ["diff", ["json"]],
-  ["disclose", ["event", "redact", "out", "json"]],
-  ["fhir inspect", ["json"]],
-  ["fhir verify", ["key", "resource", "json"]],
-  ["fhir diff", ["json"]],
+interface CommandShape {
+  flags: string[];
+  maxFiles: number;
+}
+
+const COMMAND_SHAPES = new Map<string, CommandShape>([
+  ["verify", { flags: ["disclosure", "key", "json"], maxFiles: 1 }],
+  ["inspect", { flags: ["json"], maxFiles: 1 }],
+  ["diff", { flags: ["json"], maxFiles: 2 }],
+  ["disclose", { flags: ["event", "redact", "out", "json"], maxFiles: 1 }],
+  ["fhir inspect", { flags: ["json"], maxFiles: 1 }],
+  ["fhir verify", { flags: ["key", "resource", "json"], maxFiles: 1 }],
+  ["fhir diff", { flags: ["json"], maxFiles: 2 }],
 ]);
-const KNOWN_FLAGS = new Set([...COMMAND_FLAGS.values()].flat());
+const KNOWN_FLAGS = new Set([...COMMAND_SHAPES.values()].flatMap(({ flags }) => flags));
 
 function exitWithUsageError(message: string): never {
   process.stderr.write(`${message}\n\n${USAGE}`);
   process.exit(2);
 }
 
-function exitOnUnsupportedFlag(command: string, flagNames: Iterable<string>): void {
-  const allowedFlags = COMMAND_FLAGS.get(command);
-  if (allowedFlags === undefined) return;
+function exitOnUnsupportedArguments(
+  command: string,
+  flagNames: Iterable<string>,
+  fileCount: number,
+): void {
+  const shape = COMMAND_SHAPES.get(command);
+  if (shape === undefined) return;
   for (const name of flagNames) {
-    if (!allowedFlags.includes(name)) {
+    if (!shape.flags.includes(name)) {
       exitWithUsageError(`${command}: unknown flag --${name}`);
     }
+  }
+  if (fileCount > shape.maxFiles) {
+    exitWithUsageError(
+      `${command}: too many arguments (expected ${shape.maxFiles}, got ${fileCount})`,
+    );
   }
 }
 
@@ -118,18 +132,29 @@ function parseArgs(argv: string[]): ParsedArgs {
     flags.set(name, list);
     i += 1;
   }
-  const command = commandRaw === "fhir" ? `fhir ${positional[0]}` : commandRaw;
-  exitOnUnsupportedFlag(command, [...bool, ...flags.keys()]);
+  const [command, files] =
+    commandRaw === "fhir"
+      ? [`fhir ${positional[0]}`, positional.slice(1)]
+      : [commandRaw, positional];
+  exitOnUnsupportedArguments(command, [...bool, ...flags.keys()], files.length);
   return { command: commandRaw, positional, flags, bool };
 }
 
 function readJson(pathArg: string): unknown {
+  let text: string;
   try {
-    return JSON.parse(readFileSync(pathArg, "utf8"));
+    text = readFileSync(pathArg, "utf8");
   } catch (error) {
     process.stderr.write(
       `could not read ${pathArg}: ${(error as Error).message}\n`,
     );
+    process.exit(2);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The parser's own message quotes the file, which may hold patient data.
+    process.stderr.write(`could not read ${pathArg}: not valid JSON\n`);
     process.exit(2);
   }
 }
