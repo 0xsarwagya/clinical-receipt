@@ -25,7 +25,7 @@ Zero network. Answers **do the resources I already hold match the
 digests the receipt pinned?**
 
 ```ts
-import { verifyFHIR } from "@0xsarwagya/clinical-receipt/verify";
+import { verifyFHIR } from "@0xsarwagya/clinical-receipt/fhir";
 
 const patient = await hospitalArchive.load("Patient/123");
 const report = await verifyFHIR(receipt, {
