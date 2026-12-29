@@ -8,8 +8,9 @@ The CLI ships as the `clinical-receipt` binary once the package is
 installed. It is a thin wrapper around the same verify surface a
 library caller uses.
 
-An unknown flag, or a flag missing its value, exits `2` on every
-command.
+An unknown flag, a flag missing its value, or an extra argument exits
+`2` on every command. A file that is not valid JSON is named, never
+quoted.
 
 ## verify
 

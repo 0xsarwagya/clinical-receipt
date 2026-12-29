@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -146,5 +146,72 @@ describe("CLI --key with a JWKS file", () => {
   it("says which key of the set it skipped", () => {
     const result = run("verify", "clinic.json", "--key", "jwks-mixed.json");
     expect(result.stderr).toContain("skipped key 1 of jwks-mixed.json");
+  });
+});
+
+it("CLI verify --disclosure: a changed leaf list exits 1", async () => {
+  const pkg = JSON.parse(readFileSync(fixture("clinic.pkg.json"), "utf8"));
+  pkg.leaves[1] = pkg.leaves[0];
+  writeFixture("changed-leaves.pkg.json", pkg);
+  const result = run("verify", "--disclosure", "changed-leaves.pkg.json", "--key", "key.json");
+  expect(result.status).toBe(1);
+});
+
+describe("CLI extra arguments", () => {
+  it.each([
+    ["verify", ["verify", "clinic.json", "attacker.json", "--key", "key.json"]],
+    ["verify --disclosure", ["verify", "--disclosure", "clinic.pkg.json", "attacker.pkg.json"]],
+    ["inspect", ["inspect", "clinic.json", "attacker.json"]],
+    ["diff", ["diff", "clinic.json", "clinic.json", "attacker.json"]],
+    ["disclose", ["disclose", "clinic.json", "attacker.json", "--event", "*"]],
+    ["fhir inspect", ["fhir", "inspect", "clinic.json", "attacker.json"]],
+    ["fhir verify", ["fhir", "verify", "clinic.json", "attacker.json"]],
+    ["fhir diff", ["fhir", "diff", "clinic.json", "clinic.json", "attacker.json"]],
+  ])("%s exits 2 and says so", (_name, args) => {
+    const result = run(...args);
+    expect([result.status, result.stderr]).toEqual([
+      2,
+      expect.stringContaining("too many arguments"),
+    ]);
+  });
+});
+
+describe("CLI unreadable files", () => {
+  const SECRET = "JaneDoe";
+  const commandsReadingBrokenFile: Array<[string, string[]]> = [
+    ["verify", ["verify", "broken.json"]],
+    ["verify --disclosure", ["verify", "--disclosure", "broken.json"]],
+    ["verify --key", ["verify", "clinic.json", "--key", "broken.json"]],
+    ["inspect", ["inspect", "broken.json"]],
+    ["diff", ["diff", "clinic.json", "broken.json"]],
+    ["disclose", ["disclose", "broken.json", "--event", "*"]],
+    ["fhir inspect", ["fhir", "inspect", "broken.json"]],
+    ["fhir verify", ["fhir", "verify", "broken.json"]],
+    ["fhir verify --resource", ["fhir", "verify", "clinic.json", "--resource", "Patient/1=broken.json"]],
+    ["fhir diff", ["fhir", "diff", "broken.json", "clinic.json"]],
+  ];
+
+  beforeAll(() => writeFileSync(fixture("broken.json"), SECRET));
+
+  describe.each([
+    ["", []],
+    [" --json", ["--json"]],
+  ])("a file that is not JSON%s", (_suffix, extraFlags) => {
+    it.each(commandsReadingBrokenFile)("%s never prints its contents", (_name, args) => {
+      const result = run(...args, ...extraFlags);
+      expect(result.stdout + result.stderr).not.toContain(SECRET);
+    });
+  });
+
+  it.each(commandsReadingBrokenFile)("%s exits 2 and names the file", (_name, args) => {
+    const result = run(...args);
+    expect([result.status, result.stderr]).toEqual([
+      2,
+      "could not read broken.json: not valid JSON\n",
+    ]);
+  });
+
+  it("says when a file is missing", () => {
+    expect(run("inspect", "missing.json").stderr).toContain("ENOENT");
   });
 });
