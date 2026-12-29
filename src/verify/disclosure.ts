@@ -13,6 +13,7 @@ import {
 } from "../signing/webcrypto.js";
 import { parseDisclosure } from "./parse.js";
 import { checkEvent } from "./receipt.js";
+import { SIGNER_NOT_CHECKED } from "./report.js";
 import type {
   DisclosureVerificationReport,
   EventFailure,
@@ -189,6 +190,9 @@ export async function verifyDisclosure(
   // 4. Signatures — bind to the SAME root the disclosure declares.
   const keyIndex = new Map<string, VerificationKey>();
   for (const key of options.keys ?? []) keyIndex.set(key.keyId, key);
+  if (keyIndex.size === 0) {
+    warnings.push(SIGNER_NOT_CHECKED);
+  }
   const signatures: Array<{
     keyId: string;
     algorithm: string;
@@ -300,9 +304,11 @@ export async function verifyDisclosure(
 
   const anySignatureFailed = signatures.some((s) => s.status === "failed");
   const ok = rootVerified && failures.length === 0 && !anySignatureFailed;
+  const trusted = ok && signatures.some((s) => s.status === "verified");
 
   return {
     ok,
+    trusted,
     specification: { name: SPEC_NAME, version: SPEC_VERSION },
     integrity: {
       root: rootVerified ? "verified" : "failed",

@@ -243,6 +243,7 @@ export async function verifyFHIR(
   return {
     ...base,
     ok,
+    trusted: ok && base.trusted,
     fhir: {
       commitments,
       understood,
