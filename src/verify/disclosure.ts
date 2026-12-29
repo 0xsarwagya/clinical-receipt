@@ -303,7 +303,11 @@ export async function verifyDisclosure(
   }
 
   const anySignatureFailed = signatures.some((s) => s.status === "failed");
-  const ok = rootVerified && failures.length === 0 && !anySignatureFailed;
+  const ok =
+    rootVerified &&
+    cryptographicallyConsistent &&
+    failures.length === 0 &&
+    !anySignatureFailed;
   const trusted = ok && signatures.some((s) => s.status === "verified");
 
   return {

@@ -108,3 +108,37 @@ describe("verifyDisclosure", () => {
     expect(report.disclosures.complete).toBe("unknown");
   });
 });
+
+describe("verifyDisclosure: the leaf list must rebuild the root", () => {
+  const tamperings: Array<[string, (leaves: string[]) => string[]]> = [
+    ["a hidden event's leaf is replaced", ([header, , ...rest]) => [header!, header!, ...rest]],
+    ["the header leaf is replaced", ([, first, ...rest]) => [first!, first!, ...rest]],
+    ["the disclosed event's leaf is replaced", (leaves) => [...leaves.slice(0, -1), leaves[0]!]],
+    ["a leaf is missing", (leaves) => leaves.slice(0, -1)],
+    ["a leaf is added", (leaves) => [...leaves, leaves[0]!]],
+    ["a leaf is not base64url", ([header, , ...rest]) => [header!, "!", ...rest]],
+    ["the list is empty", () => []],
+  ];
+
+  it.each(tamperings)("rejects it when %s", async (_name, tamper) => {
+    const { receipt, key } = await finalizedReceipt();
+    const pkg = await disclose(receipt, { events: ["run.finalized"] });
+    const report = await verifyDisclosure(
+      { ...pkg, leaves: tamper(pkg.leaves!) },
+      { keys: [key] },
+    );
+    expect(report).toMatchObject({ ok: false, trusted: false });
+  });
+
+  it.each([
+    ["undisclosed events", { events: ["output.*"] }],
+    ["redacted events", { events: ["*"], redact: ["model.*", "prompt.*"] }],
+    ["no leaf list", { events: ["output.*"], includeLeaves: false }],
+  ])("accepts an honest disclosure with %s", async (_name, options) => {
+    const { receipt, key } = await finalizedReceipt();
+    const report = await verifyDisclosure(await disclose(receipt, options), {
+      keys: [key],
+    });
+    expect(report).toMatchObject({ ok: true, trusted: true });
+  });
+});
